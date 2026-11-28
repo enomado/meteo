@@ -57,37 +57,38 @@ embedded-io-async = { version = "0.7.0", features = [
 ] }
 
 
-# 1.x — та же линия, что тянет esp-hal; 0.3.100 в графе остаётся только как
+# 1.x — та же линия, что тянет esp-hal; 0.3.x в графе остаётся только как
 # compat-шим для чужих крейтов (embedded-io 0.6, embassy-net-driver).
 defmt = { version = "1.1.1", features = [] }
 
 
-# package = "esp32c3-hal"
-esp-hal = { git = "https://github.com/esp-rs/esp-hal", branch = "main", features = [
+# Все esp-крейты берём из одной ревизии upstream. В ней есть исправление
+# отмены FIFO SPI (esp-rs/esp-hal#6575), которого нет в релизе esp-hal 1.2.3.
+esp-hal = { git = "https://github.com/esp-rs/esp-hal", rev = "9520097f511afaeb7acd1ed77efb9b16ee679fea", features = [
   "rt",
   "defmt",
   "esp32c3",
   "unstable",
 ] }
 
-esp-alloc = { git = "https://github.com/esp-rs/esp-hal", package = "esp-alloc", branch = "main", features = [
+esp-alloc = { git = "https://github.com/esp-rs/esp-hal", rev = "9520097f511afaeb7acd1ed77efb9b16ee679fea", features = [
   # "defmt",
   "esp32c3",
 ] }
 
-esp-sync = { git = "https://github.com/esp-rs/esp-hal", package = "esp-sync", branch = "main", features = [
+esp-sync = { git = "https://github.com/esp-rs/esp-hal", rev = "9520097f511afaeb7acd1ed77efb9b16ee679fea", features = [
   # "defmt",
   "esp32c3",
 ] }
 
 
-esp-bootloader-esp-idf = { git = "https://github.com/esp-rs/esp-hal", package = "esp-bootloader-esp-idf", branch = "main", features = [
+esp-bootloader-esp-idf = { git = "https://github.com/esp-rs/esp-hal", rev = "9520097f511afaeb7acd1ed77efb9b16ee679fea", features = [
   "esp32c3",
 ] }
 
 
 # esp-radio is wsp-wifi
-esp-radio = { git = "https://github.com/esp-rs/esp-hal", package = "esp-radio", branch = "main", features = [
+esp-radio = { git = "https://github.com/esp-rs/esp-hal", rev = "9520097f511afaeb7acd1ed77efb9b16ee679fea", features = [
   # "builtin-scheduler",
   "unstable",
   "defmt",
@@ -96,19 +97,14 @@ esp-radio = { git = "https://github.com/esp-rs/esp-hal", package = "esp-radio", 
   "wifi",
 ] }
 
-# esp-preempt = { git = "https://github.com/esp-rs/esp-hal", package = "esp-preempt", branch = "main", features = [
-#   "esp32c3",
-# ] }
-
-
-esp-println = { git = "https://github.com/esp-rs/esp-hal", package = "esp-println", branch = "main", features = [
+esp-println = { git = "https://github.com/esp-rs/esp-hal", rev = "9520097f511afaeb7acd1ed77efb9b16ee679fea", features = [
   "esp32c3",
   # "log-04",
   "defmt-espflash",
   # "critical-section",
 ] }
 
-esp-backtrace = { git = "https://github.com/esp-rs/esp-hal", package = "esp-backtrace", branch = "main", features = [
+esp-backtrace = { git = "https://github.com/esp-rs/esp-hal", rev = "9520097f511afaeb7acd1ed77efb9b16ee679fea", features = [
   # "defmt",
   "println",
   # "exception-handler",
@@ -146,13 +142,7 @@ embassy-time = { version = "0.5.1", features = [
   # "defmt",
 ] }
 
-# esp-hal-embassy = { git = "https://github.com/esp-rs/esp-hal", package = "esp-hal-embassy", branch = "main", features = [
-#   # "defmt",
-#   "esp32c3",
-# ] }
-
-
-esp-rtos = { git = "https://github.com/esp-rs/esp-hal", package = "esp-rtos", branch = "main", features = [
+esp-rtos = { git = "https://github.com/esp-rs/esp-hal", rev = "9520097f511afaeb7acd1ed77efb9b16ee679fea", features = [
   # "defmt",
   "esp32c3",
   "embassy",
@@ -169,29 +159,11 @@ toml = "1.1.6"
 pbkdf2 = "0.13.0"
 sha1 = "0.11.0"
 
-# Vendored local esp-hal as path patch (no extra commits — fork == upstream/main).
-# - synced to upstream/main `5c0820cf9` (2026-10-28, crate versions unchanged),
-#   fast-forward of esp-hal branch `tmp/upstream-main-20260903`;
-#   includes the FIFO SPI cancellation fix (esp-rs/esp-hal#6575, closes #6521).
-#   prev syncs `8ef1b671` (2026-10-18), `686a3e6c` (2026-09-23, esp-radio 1.0.0-beta.0 → beta.2), `c9240a08` (2026-09-03, esp-hal 1.1.0 → 1.2.0, esp-rtos
-#   0.3.0 → 0.4.0), `df161e61` (2026-06-16), `2294099a` (2026-05-22)
-# - kept as path patch for fast local hacks; PHY fix from prev fork is now in upstream
-[patch."https://github.com/esp-rs/esp-hal"]
-esp-hal = { path = "/home/sc/t/embed/esp-hal/esp-hal" }
-esp-alloc = { path = "/home/sc/t/embed/esp-hal/esp-alloc" }
-esp-sync = { path = "/home/sc/t/embed/esp-hal/esp-sync" }
-esp-bootloader-esp-idf = { path = "/home/sc/t/embed/esp-hal/esp-bootloader-esp-idf" }
-esp-radio = { path = "/home/sc/t/embed/esp-hal/esp-radio" }
-esp-println = { path = "/home/sc/t/embed/esp-hal/esp-println" }
-esp-backtrace = { path = "/home/sc/t/embed/esp-hal/esp-backtrace" }
-esp-rtos = { path = "/home/sc/t/embed/esp-hal/esp-rtos" }
-esp-phy = { path = "/home/sc/t/embed/esp-hal/esp-phy" }
-
 # libscd 0.5.1 + фиксы по даташиту SCD4x (ветка `scd4x-sim` форка, там же
 # симуляция датчика `tests/scd4x_sim.rs`, которая их нашла):
 # - `start_low_power_periodic_measurement` не ставил `measurement_started` ⇒
 #   драйвер пускал на шину команды, запрещённые во время замера
-#   (SvetlinZarev/libscd#16, PR #17) — это единственный фикс, задевающий нас;
+#   (SvetlinZarev/libscd#16, PR #17) — вошло в upstream, ждёт релиза;
 # - `get_sensor_variant` во время замера, `wake_up` без ACK, ASC-периоды не
 #   кратные 4 ч — методы, которые прошивка не зовёт (SvetlinZarev/libscd#18,
 #   PR #19).
@@ -208,7 +180,7 @@ esp-phy = { path = "/home/sc/t/embed/esp-hal/esp-phy" }
 # Остальное (запись FIFO_WTM, FIFO, typestate) прошивка не зовёт.
 # Снять патч после релиза с фиксами.
 [patch.crates-io]
-libscd = { git = "https://github.com/enomado/libscd", rev = "f2452ebf0fd4bff1de03fb4743140db198f2d810" }
+libscd = { git = "https://github.com/enomado/libscd", rev = "f80d2f32fbea189d11b7148b43efe22942655e8f" }
 bmp390-rs = { git = "https://github.com/enomado/bmp390-rs", rev = "a87a7ca91f6a747a6c8b1fc47ba1216fd195f344" }
 
 

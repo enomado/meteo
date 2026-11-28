@@ -5,6 +5,6 @@ wifi_passwd = "brrrbrrr"
 # прошивка перед каждым коннектом сканирует эфир и берёт сеть с сильным сигналом.
 # wifi2_ssid = "network2"
 # wifi2_passwd = "brrrbrrr2"
-secret_key = "737b706a727325657266746b65792131" # hex string 16 байт = 128 бит
-server_ip = "1.1.1.1"
+secret_key = "000102030405060708090a0b0c0d0e0f" # тестовый ключ, замените перед прошивкой
+server_ip = "192.0.2.1" # адрес для примера
 server_port = 1234

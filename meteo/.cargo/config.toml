@@ -37,11 +37,6 @@ rustflags = [
   # "-Z",
   #"stack-protector=all",
 
-  # Здесь стоял `-A invalid_runtime_symbol_definitions`: вендоренный esp-hal
-  # компилируется как first-party (path patch не получает `--cap-lints allow`),
-  # и deny-by-default nightly-линт срабатывал на `extern "C" { fn memcpy(..) }`
-  # в esp-alloc. В синке от 2026-09-03 этого объявления в esp-alloc больше нет —
-  # подавление снято, сборка проходит без него.
 ]
 
 
