@@ -133,7 +133,7 @@ const STATUS_BITS: [StatusBit; 6] = [
 fn log_status_change(changed: u8, added: bool) {
     for status in &STATUS_BITS {
         if changed & status.mask != 0 {
-            esp_println::println!(
+            defmt::info!(
                 "led: {} {} ({}x blink)",
                 if added { "SET" } else { "CLEAR" },
                 status.name,
@@ -286,8 +286,6 @@ impl<'a> RgbLed<'a> {
     /// async-версия: пауза через `Timer::after`, не блокирует executor —
     /// параллельно стартуют wifi/ntp/sensor таски.
     pub async fn startup_test(&mut self) {
-        use esp_println::println;
-
         const D: u16 = 400;
         const B: u8 = 30;
 
@@ -300,7 +298,7 @@ impl<'a> RgbLed<'a> {
         ];
 
         for (color, name) in sequence {
-            println!("LED test: {}", name);
+            defmt::info!("LED test: {}", name);
             self.fade_to(color, D);
             Timer::after(Duration::from_millis(u64::from(D))).await;
         }
@@ -334,7 +332,7 @@ async fn play_blink_codes(led: &mut RgbLed<'_>, only_bits: u8) {
         if SYSTEM_STATUS.load(Ordering::Relaxed) & only_bits & status.mask == 0 {
             continue;
         }
-        esp_println::println!("led: blink {}x {}", status.blinks(), status.name);
+        defmt::info!("led: blink {}x {}", status.blinks(), status.name);
         let color = blink_color(status);
         for _ in 0..status.blinks() {
             led.set(color);

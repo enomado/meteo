@@ -51,6 +51,11 @@ espflash flash --monitor --chip esp32c3
 espflash flash --monitor --chip esp32c3 --port /dev/ttyUSB0 target/riscv32imc-unknown-none-elf/release/meteo
 ```
 
+Both `meteo` and `bus_fuzz` send defmt logs over UART0 TX (GPIO21) at 115200 baud.
+`espflash` reads the log format from the ELF. When attaching separately, pass the
+matching ELF with `espflash monitor --elf`. Logging starts after the firmware
+initializes UART0. A panic before then still triggers a software reset.
+
 ## Tests
 
 This crate builds only for riscv. Hardware-independent logic — the UDP

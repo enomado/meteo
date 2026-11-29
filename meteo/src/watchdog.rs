@@ -6,9 +6,9 @@
 //! передёрга питания. Итог — 22ч тихой потери данных, ноль реконнектов.
 //!
 //! 1. **`custom_halt`** (фича esp-backtrace `custom-halt`) — вместо вечного
-//!    loop{} после паники делаем `software_reset()`. Бэктрейс печатается ДО
-//!    (`esp-backtrace`: `pre_backtrace` → печать → abort → `custom_halt`), поэтому
-//!    defmt-лог паники успевает уйти в UART. Покрывает ВСЕ паники.
+//!    loop{} после паники делаем `software_reset()`. После установки логгера
+//!    esp-backtrace выводит бэктрейс через defmt в UART до вызова `custom_halt`.
+//!    При ранней панике `custom_halt` также сбрасывает чип, вывод ещё недоступен.
 //!
 //! 2. **RWDT hardware watchdog** — ловит НАСТОЯЩИЕ зависания (`await`, который
 //!    никогда не резолвится в beta-версии `esp-radio`; шторм прерываний; столл executor'а),
@@ -29,7 +29,6 @@ use esp_hal::rtc_cntl::{
     SocResetReason,
 };
 use esp_hal::time::Duration as HalDuration;
-use esp_println::println;
 use meteo_core::health::{
     Attach,
     Health,
@@ -142,7 +141,7 @@ pub fn take_boot_fault() -> BootReport {
     let kind = reset_kind(reset_reason);
     let (health, attach) = Health::attach(&RTC_HEALTH, kind == ResetKind::PowerOn);
     if attach == Attach::Fresh && kind != ResetKind::PowerOn {
-        println!("BOOT: health journal was not valid, started afresh");
+        defmt::warn!("BOOT: health journal was not valid, started afresh");
     }
     // Код — аппаратный номер причины из TRM; 0 — esp-hal его не описывает.
     let fault = health.record_boot(kind, reset_reason.map_or(0, |r| r as u32));
@@ -155,8 +154,8 @@ pub fn take_boot_fault() -> BootReport {
 }
 
 /// Паника → reset вместо вечного `loop{}`. Зовётся esp-backtrace (фича
-/// `custom-halt`) ПОСЛЕ печати бэктрейса. Прерывания в этой точке уже выключены
-/// паник-хендлером; `software_reset()` их не требует. `#[no_mangle]` — символ
+/// `custom-halt`) после попытки вывести бэктрейс. `software_reset()` работает
+/// и с выключенными прерываниями. `#[no_mangle]` — символ
 /// линкуется по имени из extern-декларации внутри esp-backtrace.
 #[unsafe(no_mangle)]
 extern "Rust" fn custom_halt() -> ! {
@@ -195,7 +194,7 @@ fn heartbeats() -> TaskHeartbeats {
 pub async fn watchdog_loop(mut rwdt: Rwdt) {
     rwdt.set_timeout(RwdtStage::Stage0, HalDuration::from_secs(RWDT_TIMEOUT_SECS));
     rwdt.enable();
-    println!("watchdog: RWDT armed, hw timeout {}s", RWDT_TIMEOUT_SECS);
+    defmt::info!("watchdog: RWDT armed, hw timeout {}s", RWDT_TIMEOUT_SECS);
 
     let initial_heartbeats = heartbeats();
     let mut supervisor = Supervisor::new(uptime(), initial_heartbeats);
@@ -222,7 +221,7 @@ pub async fn watchdog_loop(mut rwdt: Rwdt) {
                     health().record_stall(sensor_ok, net_ok, now);
                     stall_recorded = true;
                 }
-                println!(
+                defmt::error!(
                     "watchdog: STALL sensor_ok={} net_ok={} sensor_stage={} net_stage={} → withholding feed, reset imminent",
                     sensor_ok,
                     net_ok,

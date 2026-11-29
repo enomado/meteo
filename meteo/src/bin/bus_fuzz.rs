@@ -28,6 +28,7 @@ use bmp390_rs::{
     Bmp390,
     ResetPolicy,
 };
+use defmt::Debug2Format;
 use embassy_embedded_hal::shared_bus::asynch::spi::SpiDevice;
 use embassy_executor::Spawner;
 use embassy_net::udp::{
@@ -63,7 +64,6 @@ use esp_hal::peripherals::I2C0;
 use esp_hal::rng::Rng;
 use esp_hal::time::Rate;
 use esp_hal::timer::timg::TimerGroup;
-use esp_println::println;
 use esp_radio::wifi::{
     ControllerConfig,
     PowerSaveMode,
@@ -272,8 +272,8 @@ async fn perform(i2c: &mut I2c<'_, esp_hal::Async>, step: Step, f: &mut Fuzz) ->
 /// I2C peripheral state when an operation hangs.
 fn dump_i2c() {
     let regs = I2C0::regs();
-    println!(
-        "  i2c: sr={:#010x} int_raw={:#010x} int_ena={:#010x} fifo_st={:#010x} ctr={:#010x}",
+    defmt::error!(
+        "  i2c: sr=0x{:08x} int_raw=0x{:08x} int_ena=0x{:08x} fifo_st=0x{:08x} ctr=0x{:08x}",
         regs.sr().read().bits(),
         regs.int_raw().read().bits(),
         regs.int_ena().read().bits(),
@@ -281,12 +281,12 @@ fn dump_i2c() {
         regs.ctr().read().bits(),
     );
     for (i, cmd) in regs.comd_iter().enumerate() {
-        println!("  i2c: comd[{}]={:#010x}", i, cmd.read().bits());
+        defmt::error!("  i2c: comd[{}]=0x{:08x}", i, cmd.read().bits());
     }
 }
 
 fn report(stats: &Stats, since: Instant) {
-    println!(
+    defmt::info!(
         "fuzz {}s: i2c ops {} ok {} nack {} hw_timeout {} arbitration {} other {} HANGS {} max {} us | bmp390 polls {} errors {} HANGS {} | radio datagrams {}",
         since.elapsed().as_secs(),
         stats.ops,
@@ -325,9 +325,12 @@ async fn i2c_fuzz(mut i2c: I2c<'static, esp_hal::Async>, seed: u64) {
             Ok(Err(_)) => stats.other += 1,
             Err(_) => {
                 stats.hangs += 1;
-                println!(
-                    "HANG #{} after {} ops: {:?} ({} us)",
-                    stats.hangs, stats.ops, step, took
+                defmt::error!(
+                    "HANG #{} after {} ops: {} ({} us)",
+                    stats.hangs,
+                    stats.ops,
+                    Debug2Format(&step),
+                    took
                 );
                 dump_i2c();
             }
@@ -356,7 +359,7 @@ async fn baro_load(spi_bus: &'static BaroSpi, cs: esp_hal::peripherals::GPIO10<'
     let config = bmp390_rs::config::Configuration::default();
     Timer::after(Duration::from_millis(150)).await;
     let Ok(mut baro) = Bmp390::new_spi(device, config, ResetPolicy::None, &mut Delay).await else {
-        println!("bmp390: init failed, SPI load disabled");
+        defmt::error!("bmp390: init failed, SPI load disabled");
         return;
     };
     loop {
@@ -367,7 +370,7 @@ async fn baro_load(spi_bus: &'static BaroSpi, cs: esp_hal::peripherals::GPIO10<'
             }
             Err(_) => {
                 BARO_HANGS.add(1, Ordering::Relaxed);
-                println!("HANG bmp390 status read");
+                defmt::error!("HANG bmp390 status read");
             }
         }
         BARO_POLLS.add(1, Ordering::Relaxed);
@@ -380,7 +383,7 @@ async fn baro_load(spi_bus: &'static BaroSpi, cs: esp_hal::peripherals::GPIO10<'
 async fn radio_load(stack: Stack<'static>) {
     stack.wait_config_up().await;
     let Some(gateway) = stack.config_v4().and_then(|c| c.gateway) else {
-        println!("radio: no gateway, radio load disabled");
+        defmt::warn!("radio: no gateway, radio load disabled");
         return;
     };
     let mut rx_meta = [PacketMetadata::EMPTY; 2];
@@ -403,6 +406,7 @@ async fn radio_load(stack: Stack<'static>) {
 #[esp_rtos::main]
 async fn main(spawner: Spawner) -> ! {
     let peripherals = esp_hal::init(esp_hal::Config::default().with_cpu_clock(CpuClock::default()));
+    esp_log::init_uart!(peripherals);
     esp_alloc::heap_allocator!(size: 72 * 1024);
 
     let timg0 = TimerGroup::new(peripherals.TIMG0);
@@ -445,7 +449,7 @@ async fn main(spawner: Spawner) -> ! {
     .with_scl(peripherals.GPIO2)
     .into_async();
     let seed = (u64::from(rng.random()) << 32) | u64::from(rng.random()) | 1;
-    println!("bus_fuzz: seed {:#018x}", seed);
+    defmt::info!("bus_fuzz: seed 0x{:016x}", seed);
     spawner.spawn(i2c_fuzz(i2c, seed).unwrap());
 
     loop {

@@ -132,7 +132,7 @@ dependencies = [
  "embedded-io 0.7.1",
  "embedded-io-async 0.7.0",
  "futures-intrusive",
- "heapless 0.8.0",
+ "heapless",
 ]
 
 [[package]]
@@ -611,7 +611,7 @@ dependencies = [
  "embassy-time",
  "embedded-io-async 0.7.0",
  "embedded-nal-async",
- "heapless 0.9.4",
+ "heapless",
  "managed",
  "smoltcp",
 ]
@@ -637,7 +637,7 @@ dependencies = [
  "embedded-io-async 0.7.0",
  "futures-core",
  "futures-sink",
- "heapless 0.9.4",
+ "heapless",
 ]
 
 [[package]]
@@ -673,7 +673,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "168297bf80aaf114b3c9ad589bf38b01b3009b9af7f97cd18086c5bbf96f5693"
 dependencies = [
  "embassy-executor-timer-queue",
- "heapless 0.9.4",
+ "heapless",
 ]
 
 [[package]]
@@ -830,11 +830,12 @@ name = "esp-backtrace"
 version = "0.20.0"
 source = "git+https://github.com/esp-rs/esp-hal?rev=9520097f511afaeb7acd1ed77efb9b16ee679fea#9520097f511afaeb7acd1ed77efb9b16ee679fea"
 dependencies = [
+ "defmt 1.1.1",
  "document-features",
  "esp-config",
  "esp-metadata-generated",
  "esp-println",
- "heapless 0.9.4",
+ "heapless",
  "riscv",
  "xtensa-lx",
 ]
@@ -941,6 +942,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "esp-log"
+version = "0.1.0"
+source = "git+https://github.com/esp-rs/esp-hal?rev=9520097f511afaeb7acd1ed77efb9b16ee679fea#9520097f511afaeb7acd1ed77efb9b16ee679fea"
+dependencies = [
+ "critical-section",
+ "defmt 1.1.1",
+ "document-features",
+ "embedded-io 0.7.1",
+ "log",
+]
+
+[[package]]
 name = "esp-metadata-generated"
 version = "0.6.0"
 source = "git+https://github.com/esp-rs/esp-hal?rev=9520097f511afaeb7acd1ed77efb9b16ee679fea#9520097f511afaeb7acd1ed77efb9b16ee679fea"
@@ -968,12 +981,10 @@ name = "esp-println"
 version = "0.18.0"
 source = "git+https://github.com/esp-rs/esp-hal?rev=9520097f511afaeb7acd1ed77efb9b16ee679fea#9520097f511afaeb7acd1ed77efb9b16ee679fea"
 dependencies = [
- "defmt 1.1.1",
  "document-features",
  "esp-metadata-generated",
  "esp-sync",
  "log",
- "portable-atomic",
 ]
 
 [[package]]
@@ -1412,16 +1423,6 @@ checksum = "ed5909b6e89a2db4456e54cd5f673791d7eca6732202bbf2a9cc504fe2f9b84a"
 
 [[package]]
 name = "heapless"
-version = "0.8.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "0bfb9eb618601c89945a70e254898da93b13be0388091d42117462b265bb3fad"
-dependencies = [
- "hash32 0.3.1",
- "stable_deref_trait",
-]
-
-[[package]]
-name = "heapless"
 version = "0.9.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "411fdef4df93751117bd9ef8caa0e7f99c65dafec5bd84313eb8e2fdd75e32f2"
@@ -1667,11 +1668,11 @@ dependencies = [
  "esp-backtrace",
  "esp-bootloader-esp-idf",
  "esp-hal",
- "esp-println",
+ "esp-log",
  "esp-radio",
  "esp-rtos",
  "esp-sync",
- "heapless 0.9.4",
+ "heapless",
  "libscd",
  "meteo_core",
  "pbkdf2",
@@ -1688,7 +1689,7 @@ name = "meteo_core"
 version = "0.1.0"
 dependencies = [
  "aes-gcm",
- "heapless 0.9.4",
+ "heapless",
  "libm",
  "portable-atomic",
  "sntpc",
@@ -2086,7 +2087,7 @@ dependencies = [
  "byteorder",
  "cfg-if",
  "defmt 0.3.101",
- "heapless 0.9.4",
+ "heapless",
  "managed",
 ]
 

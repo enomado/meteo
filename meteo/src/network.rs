@@ -27,7 +27,6 @@ use embassy_time::{
     with_timeout,
 };
 use esp_hal::rng::Rng;
-use esp_println::println;
 use esp_radio::wifi::event::EventInfo;
 use esp_radio::wifi::scan::ScanConfig;
 use esp_radio::wifi::sta::StationConfig;
@@ -131,7 +130,7 @@ async fn pick_network(controller: &mut WifiController<'static>, attempt: usize) 
     let aps = match controller.scan_async(&scan_config).await {
         Ok(aps) => aps,
         Err(e) => {
-            println!("scan failed: {:?}, trying {}", e, fallback.ssid);
+            defmt::warn!("scan failed: {:?}, trying {}", e, fallback.ssid);
             return fallback;
         }
     };
@@ -144,11 +143,11 @@ async fn pick_network(controller: &mut WifiController<'static>, attempt: usize) 
     });
     strongest(networks, seen).map_or_else(
         || {
-            println!("scan: no configured SSID on air, trying {}", fallback.ssid);
+            defmt::warn!("scan: no configured SSID on air, trying {}", fallback.ssid);
             fallback
         },
         |pick| {
-            println!("scan: picked {} (rssi {})", pick.network.ssid, pick.rssi.0);
+            defmt::info!("scan: picked {} (rssi {})", pick.network.ssid, pick.rssi.0);
             pick.network
         },
     )
@@ -204,7 +203,7 @@ async fn wait_for_disconnect_reason(controller: &WifiController<'static>) -> Res
     loop {
         let event = events.next_event_pure().await;
         if let EventInfo::StationDisconnected { reason, .. } = event {
-            println!("Disconnected: {:?}", event);
+            defmt::warn!("Disconnected: {:?}", event);
             return Ok(reason);
         }
     }
@@ -213,11 +212,11 @@ async fn wait_for_disconnect_reason(controller: &WifiController<'static>) -> Res
 /// Когда повторять и когда поднимать `SYS_NO_WIFI` — `meteo_core::wifi_retry`.
 #[embassy_executor::task]
 pub async fn connection(mut controller: WifiController<'static>) {
-    println!("start connection task");
+    defmt::info!("start connection task");
     let mut attempt = 0usize;
     let mut reconnect = Reconnect::new();
     loop {
-        println!("About to connect...");
+        defmt::info!("About to connect...");
 
         let network = pick_network(&mut controller, attempt).await;
         attempt = attempt.wrapping_add(1);
@@ -225,12 +224,12 @@ pub async fn connection(mut controller: WifiController<'static>) {
         if let Err(e) = controller.set_config(&station_config(network)) {
             // Смена конфига не удалась — не фатально: коннектимся с тем, что уже
             // стоит в контроллере (в худшем случае это основная сеть).
-            println!("set_config({}) failed: {:?}", network.ssid, e);
+            defmt::warn!("set_config({}) failed: {:?}", network.ssid, e);
         }
 
         let pause = match controller.connect_async().await {
             Ok(info) => {
-                println!("Wifi connected to {:?}", info);
+                defmt::info!("Wifi connected to {:?}", info);
                 reconnect.on_connected();
                 clear_status(SYS_NO_WIFI);
                 let reason = wait_for_disconnect_reason(&controller).await;
@@ -240,12 +239,12 @@ pub async fn connection(mut controller: WifiController<'static>) {
                 health.bump(Word::WifiDisconnects);
                 match reason {
                     Ok(reason) => health.set(Word::WifiLastReason, u32::from(reason)),
-                    Err(e) => println!("Disconnected, reason unknown: {:?}", e),
+                    Err(e) => defmt::warn!("Disconnected, reason unknown: {:?}", e),
                 }
                 RETRY_PAUSE
             }
             Err(e) => {
-                println!("Failed to connect to wifi: {:?}", e);
+                defmt::warn!("Failed to connect to wifi: {:?}", e);
                 // Причина есть только у отказа точки доступа; `WifiError` —
                 // драйвер отказал, не дойдя до неё.
                 let reason = match e {
@@ -322,7 +321,7 @@ pub async fn network_send_loop(stack: Stack<'static>) {
     // TRM, Random Number Generator). Две загрузки совпадут по BootId (и тогда
     // повторят nonce) с вероятностью 2⁻³² на пару — принятый риск протокола v2.
     let boot = BootId(Rng::new().random());
-    println!("net: boot id {:08x}", boot.0);
+    defmt::info!("net: boot id {:08x}", boot.0);
     // Ключ постоянный ⇒ key schedule AES разворачиваем один раз на таску.
     // `new` от массива фиксированной длины упасть не может.
     let mut sender = Sender::new(Aes128Gcm::new(&SECRET_KEY.into()), boot, uptime(), BACKLOG.take());
@@ -367,19 +366,19 @@ pub async fn network_send_loop(stack: Stack<'static>) {
         match with_deadline(wake, socket.recv_from(&mut incoming)).await {
             Ok(Ok((len, meta))) if meta.endpoint == server => {
                 if let Err(e) = sender.on_datagram(&mut incoming[..len], uptime()) {
-                    println!("net: server datagram rejected: {:?}", e);
+                    defmt::warn!("net: server datagram rejected: {}", defmt::Debug2Format(&e));
                 }
             }
-            Ok(Ok((_, meta))) => println!("net: datagram from a stranger {:?} ignored", meta.endpoint),
-            Ok(Err(e)) => println!("net: receive error: {:?}", e),
+            Ok(Ok((_, meta))) => defmt::warn!("net: datagram from a stranger {:?} ignored", meta.endpoint),
+            Ok(Err(e)) => defmt::warn!("net: receive error: {:?}", e),
             Err(TimeoutError) => {}
         }
 
         if sender.mode() != mode {
             mode = sender.mode();
             match mode {
-                Mode::Live { until } => println!("net: live mode until uptime {}s", until.0.as_secs()),
-                Mode::Batch => println!("net: batch mode"),
+                Mode::Live { until } => defmt::info!("net: live mode until uptime {}s", until.0.as_secs()),
+                Mode::Batch => defmt::info!("net: batch mode"),
             }
         }
     }
@@ -400,7 +399,7 @@ async fn take_readings(sender: &mut Sender<'_>, health: &Health<'_>) {
     let mut lost = queue_losses > 0;
     while let Some(reading) = queue.dequeue() {
         if let Some(evicted) = sender.on_reading(reading) {
-            println!("net: backlog full, dropped reading at {}", evicted.time.0);
+            defmt::warn!("net: backlog full, dropped reading at {}", evicted.time.0);
             health.bump(Word::BacklogEvictions);
             lost = true;
         }
@@ -424,14 +423,14 @@ async fn send_due(socket: &UdpSocket<'_>, server: IpEndpoint, sender: &mut Sende
     while let Some(datagram) = sender.poll(uptime()) {
         let len = datagram.len();
         match with_timeout(SEND_TIMEOUT, socket.send_to(datagram, server)).await {
-            Ok(Ok(())) => println!("net: sent {} B, backlog {}", len, sender.backlog_len()),
+            Ok(Ok(())) => defmt::info!("net: sent {} B, backlog {}", len, sender.backlog_len()),
             Ok(Err(e)) => {
-                println!("net: send error: {:?}", e);
+                defmt::warn!("net: send error: {:?}", e);
                 sender.on_send_failed(uptime());
                 return;
             }
             Err(TimeoutError) => {
-                println!("net: send timeout ({}s)", SEND_TIMEOUT.as_secs());
+                defmt::warn!("net: send timeout ({}s)", SEND_TIMEOUT.as_secs());
                 sender.on_send_failed(uptime());
                 return;
             }

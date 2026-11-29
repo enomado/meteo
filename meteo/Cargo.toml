@@ -97,20 +97,17 @@ esp-radio = { git = "https://github.com/esp-rs/esp-hal", rev = "9520097f511afaeb
   "wifi",
 ] }
 
-esp-println = { git = "https://github.com/esp-rs/esp-hal", rev = "9520097f511afaeb7acd1ed77efb9b16ee679fea", features = [
+esp-log = { git = "https://github.com/esp-rs/esp-hal", rev = "9520097f511afaeb7acd1ed77efb9b16ee679fea", default-features = false, features = [
   "esp32c3",
-  # "log-04",
-  "defmt-espflash",
-  # "critical-section",
+  "defmt",
 ] }
 
 esp-backtrace = { git = "https://github.com/esp-rs/esp-hal", rev = "9520097f511afaeb7acd1ed77efb9b16ee679fea", features = [
-  # "defmt",
-  "println",
+  "defmt",
   # "exception-handler",
   "panic-handler",
   # вместо вечного loop{} после паники зовём custom_halt() → software_reset
-  # (self-heal). Бэктрейс печатается ДО этого, defmt-лог паники сохраняется.
+  # (self-heal). После инициализации логгера бэктрейс выводится до сброса.
   # См. crate::watchdog::custom_halt и инцидент 2026-07-04 (заморозка на 22ч).
   "custom-halt",
   # "semihosting",
@@ -187,7 +184,7 @@ bmp390-rs = { git = "https://github.com/enomado/bmp390-rs", rev = "a87a7ca91f6a7
 [features]
 esp32c3 = [
   "esp-backtrace/esp32c3",
-  "esp-println/esp32c3",
+  "esp-log/esp32c3",
   "esp-bootloader-esp-idf/esp32c3",
   # "esp-hal-embassy/esp32c3",
   "esp-hal/esp32c3",

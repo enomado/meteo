@@ -1,6 +1,7 @@
 #![no_std]
 #![no_main]
 
+use defmt::Debug2Format;
 use embassy_executor::Spawner;
 use embassy_net::{
     DhcpConfig,
@@ -16,7 +17,6 @@ use esp_hal::clock::CpuClock;
 use esp_hal::rng::Rng;
 use esp_hal::rtc_cntl::Rtc;
 use esp_hal::timer::timg::TimerGroup;
-use esp_println::println;
 use esp_radio::wifi::{
     ControllerConfig,
     PowerSaveMode,
@@ -58,6 +58,7 @@ async fn main(spawner: Spawner) -> ! {
     let config = esp_hal::Config::default().with_cpu_clock(CpuClock::default());
 
     let peripherals = esp_hal::init(config);
+    esp_log::init_uart!(peripherals);
 
     esp_alloc::heap_allocator!(size: 72 * 1024);
 
@@ -67,26 +68,26 @@ async fn main(spawner: Spawner) -> ! {
     // тихо прячет проблему).
     let boot = take_boot_fault();
     if let Some(reason) = boot.reset_reason {
-        println!("BOOT: reset reason {:?}", reason);
+        defmt::info!("BOOT: reset reason {}", Debug2Format(&reason));
     } else {
-        println!("BOOT: reset reason undocumented in esp-hal");
+        defmt::warn!("BOOT: reset reason undocumented in esp-hal");
     }
     match boot.fault {
         BootFault::Panic => {
-            println!(
+            defmt::warn!(
                 "BOOT: recovered from PANIC (faults this power-session: {})",
                 boot.faults_since_power_on
             );
             set_status(SYS_PANIC_RECOVERED);
         }
         BootFault::WdtStall => {
-            println!(
+            defmt::warn!(
                 "BOOT: recovered from WATCHDOG STALL (faults this power-session: {})",
                 boot.faults_since_power_on
             );
             set_status(SYS_WDT_RECOVERED);
         }
-        BootFault::Clean => println!("BOOT: clean start"),
+        BootFault::Clean => defmt::info!("BOOT: clean start"),
     }
 
     let timg0 = TimerGroup::new(peripherals.TIMG0);

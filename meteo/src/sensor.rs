@@ -55,7 +55,6 @@ use esp_hal::peripherals::{
 };
 use esp_hal::spi::master::Spi;
 use esp_hal::time::Rate;
-use esp_println::println;
 use libscd::asynchronous::scd4x::Scd4x;
 use libscd::error::Error as ScdError;
 use meteo_core::backlog::{
@@ -124,7 +123,7 @@ pub static QUEUE_EVICTIONS: AtomicU32 = AtomicU32::new(0);
 async fn enqueue_reading(reading: Reading) {
     let mut queue = SENSOR_QUE.lock().await;
     if let Some(evicted) = push_evicting(&mut queue, reading) {
-        println!("queue full: dropped reading at {}", evicted.time.0);
+        defmt::warn!("queue full: dropped reading at {}", evicted.time.0);
         QUEUE_EVICTIONS.add(1, Ordering::Relaxed);
     }
 }
@@ -263,7 +262,7 @@ async fn init_barometer<'a>(spi_bus: &'a BaroSpi, cs: GPIO10<'a>) -> Result<Baro
         Ok(device)
     };
     init.await.map_err(|e| {
-        println!("BMP390: init failed: {:?}", e);
+        defmt::warn!("BMP390: init failed: {}", defmt::Debug2Format(&e));
         baro_fault(&e)
     })
 }
@@ -274,7 +273,7 @@ fn instant(at: Uptime) -> Instant {
 
 fn report_failure(op: Op, result: &OpResult) {
     if let OpResult::Failed(fault) = result {
-        println!("{}: {:?}", op.code().name(), fault);
+        defmt::warn!("{}: {}", op.code().name(), defmt::Debug2Format(fault));
     }
 }
 
@@ -291,7 +290,7 @@ async fn finish_cycle(cycle: Cycle, at: Uptime, ntp_synced: bool, unsynced: &mut
     } else {
         set_status(SYS_NO_PERIPH);
     }
-    println!(
+    defmt::info!(
         "cycle: co2={:?} T_scd={:?} H={:?} P={:?} T_bmp={:?}",
         s.co2.map(|c| c.0),
         s.scd_temp.map(|t| t.0),
@@ -312,7 +311,7 @@ async fn finish_cycle(cycle: Cycle, at: Uptime, ntp_synced: bool, unsynced: &mut
     } else if s.has_any_channel()
         && let Some(evicted) = unsynced.hold(at, s)
     {
-        println!("no NTP yet: dropped reading at uptime {} s", evicted.0.as_secs());
+        defmt::warn!("no NTP yet: dropped reading at uptime {} s", evicted.0.as_secs());
         QUEUE_EVICTIONS.add(1, Ordering::Relaxed);
     }
 }
@@ -387,7 +386,7 @@ pub async fn sensor_loop(p: SensorPeripherals<'static>) {
             .await
             {
                 Ok(Ok(device)) => {
-                    println!("BMP390: init ok");
+                    defmt::info!("BMP390: init ok");
                     baro = Some(device);
                     OpResult::Done
                 }

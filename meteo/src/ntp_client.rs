@@ -19,7 +19,6 @@ use embassy_time::{
     Timer,
     with_timeout,
 };
-use esp_println::println;
 use meteo_core::codec::EpochMillis;
 use meteo_core::health::Word;
 use meteo_core::ntp::{
@@ -82,7 +81,7 @@ async fn ntp_sync(stack: Stack<'_>, clock: NtpClock, kisses: &mut KissMemory) ->
     // Порт 0 ⇒ embassy-net выдаёт динамический. Исходящий порт 123 режут
     // некоторые провайдеры, а серверу он не нужен: ответ идёт на порт запроса.
     if let Err(error) = socket.bind(0) {
-        println!("ntp: UDP bind failed: {:?}", error);
+        defmt::warn!("ntp: UDP bind failed: {:?}", error);
         return Err(NoTime::Failed);
     }
 
@@ -91,46 +90,50 @@ async fn ntp_sync(stack: Stack<'_>, clock: NtpClock, kisses: &mut KissMemory) ->
     let ntp_addrs = match stack.dns_query(NTP_SERVER, DnsQueryType::A).await {
         Ok(addrs) => addrs,
         Err(error) => {
-            println!("ntp: DNS query for {} failed: {:?}", NTP_SERVER, error);
+            defmt::warn!("ntp: DNS query for {} failed: {:?}", NTP_SERVER, error);
             return Err(NoTime::Failed);
         }
     };
 
     if ntp_addrs.is_empty() {
-        println!("Failed to resolve DNS");
+        defmt::warn!("Failed to resolve DNS");
         return Err(NoTime::Failed);
     }
 
     let addr: IpAddr = ntp_addrs[0].into();
     if let Err(shunned) = kisses.admit(addr, uptime()) {
-        println!("ntp: {} skipped after its kiss-o'-death: {:?}", addr, shunned);
+        defmt::info!(
+            "ntp: {} skipped after its kiss-o'-death: {}",
+            addr,
+            defmt::Debug2Format(&shunned)
+        );
         return Err(NoTime::Shunned);
     }
     let sock_addr = SocketAddr::from((addr, 123));
 
     let wrapped = UdpSocketWrapper::from(socket);
 
-    println!("ntp: sending to {:?}", sock_addr);
+    defmt::info!("ntp: sending to {:?}", sock_addr);
     let result = get_time(sock_addr, &wrapped, context).await;
 
     match result {
         Ok(s) => {
-            println!("ntp: ok, offset={}", s.offset());
+            defmt::info!("ntp: ok, offset={}", s.offset());
             Ok(s)
         }
         // RFC 5905 §7.4: на DENY/RSTR сервер бросить, на RATE отступить.
         Err(Error::KissOfDeath(code)) => {
             let shunned = kisses.kissed(addr, code, uptime());
-            println!(
-                "ntp: kiss-o'-death {} from {}: {:?}",
+            defmt::warn!(
+                "ntp: kiss-o'-death {} from {}: {}",
                 code.as_str(),
                 addr,
-                shunned
+                defmt::Debug2Format(&shunned)
             );
             Err(NoTime::Failed)
         }
         Err(e) => {
-            println!("ntp: error {:?}", e);
+            defmt::warn!("ntp: error {:?}", e);
             Err(NoTime::Failed)
         }
     }
@@ -141,11 +144,11 @@ pub static CLOCK_IS_SYNCED_WATCH: Watch<CriticalSectionRawMutex, bool, 2> = Watc
 
 /// Одна попытка NTP-запроса с таймаутом. На успехе обновляет `BOOT_EPOCH`.
 async fn try_sync(stack: Stack<'_>, kisses: &mut KissMemory) -> bool {
-    println!("checking time");
+    defmt::info!("checking time");
 
     let clock: NtpClock = BootClock::new(BOOT_EPOCH.load(), uptime);
     let Ok(res) = with_timeout(NTP_REQUEST_TIMEOUT, ntp_sync(stack, clock, kisses)).await else {
-        println!("ntp: timeout!");
+        defmt::warn!("ntp: timeout!");
         health().bump(Word::NtpFailures);
         return false;
     };
@@ -162,7 +165,7 @@ async fn try_sync(stack: Stack<'_>, kisses: &mut KissMemory) -> bool {
     match clock.synced(&pp) {
         Ok(boot) => BOOT_EPOCH.store(boot),
         Err(rejected) => {
-            println!(
+            defmt::warn!(
                 "ntp: offset {} us puts boot before the firmware build, ignored",
                 rejected.claimed_offset_us
             );
