@@ -10,7 +10,8 @@
 //!
 //! Раскладка — одно слово `u32` на поле. Первое слово — магия с версией
 //! раскладки: на холодном старте память — мусор, и чужая магия обнуляет журнал.
-//! Новое поле добавляется только в конец, с увеличением [`LAYOUT`].
+//! Новое поле добавляется только в конец, со сменой магии RTC. Версии
+//! передаваемых снимков описаны отдельно.
 //!
 //! Конкурентность: пишут таски одного executor'а (вытеснения между ними нет),
 //! прерывания журнал не трогают. Атомики — потому что область `static` и
@@ -24,6 +25,11 @@ use portable_atomic::{
 };
 
 use crate::codec::HealthRecord;
+use crate::datagram::{
+    AckSeq,
+    DownHeader,
+    ServerSalt,
+};
 use crate::sensors::{
     Fault,
     OpCode,
@@ -36,10 +42,12 @@ use crate::supervisor::{
     classify,
 };
 
-/// Версия раскладки слов. Меняется при любом изменении состава или порядка.
+/// Раскладка снимка без сведений о порядке загрузок.
 pub const LAYOUT: u32 = 1;
-/// "mh" + версия раскладки: отличает журнал от мусора холодного старта.
-const MAGIC: u32 = 0x6D68_0000 | LAYOUT;
+/// Снимок с идентификатором журнала RTC и номером полученного подтверждения.
+pub const ORDERED_LAYOUT: u32 = 2;
+/// "mh" + версия раскладки RTC: отличает журнал от мусора холодного старта.
+const MAGIC: u32 = 0x6D68_0002;
 
 /// Как слово ведёт себя при записи и уходит ли на сервер.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -47,7 +55,7 @@ pub enum Kind {
     /// Магия раскладки. Не передаётся.
     Magic,
     /// Растёт на каждое изменение передаваемых слов: приёмник упорядочивает
-    /// снимки одной сессии питания, отправитель понимает, что снимок устарел.
+    /// снимки одной загрузки, отправитель понимает, что снимок устарел.
     Generation,
     /// Счётчик с подачи питания, насыщается на `u32::MAX`.
     Counter,
@@ -158,6 +166,8 @@ words! {
     AliveUptimeS: Live = "live.alive_uptime_s";
     /// Epoch момента boot, с (`epoch − uptime`); 0 — часы не синхронизированы.
     ClockOffsetS: Live = "live.clock_offset_s";
+    PowerSessionHi: Live = "live.power_session_hi";
+    PowerSessionLo: Live = "live.power_session_lo";
 }
 
 /// `StallTasks`: встала sensor-таска.
@@ -243,6 +253,58 @@ pub enum Attach {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Snapshot(pub [u32; SNAPSHOT_WORDS]);
 
+/// Случайный идентификатор журнала RTC. Меняется при его обнулении.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PowerSessionId([u32; 2]);
+
+impl PowerSessionId {
+    #[must_use]
+    pub fn new(words: [u32; 2]) -> Option<Self> {
+        (words != [0, 0]).then_some(Self(words))
+    }
+}
+
+pub const ORDER_WORDS: usize = 4;
+
+/// Подтверждение получено станцией после её загрузки. В пределах одной
+/// соли номера подтверждений, реально полученных станцией, задают порядок
+/// её загрузок, даже если датаграммы пришли позже и в другом порядке.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct HealthOrder {
+    pub power_session: PowerSessionId,
+    pub confirmation:  Option<DownHeader>,
+}
+
+impl HealthOrder {
+    #[must_use]
+    pub fn to_words(self) -> [u32; ORDER_WORDS] {
+        let [hi, lo] = self.power_session.0;
+        let (salt, seq) = self
+            .confirmation
+            .map_or((0, 0), |ack| (ack.salt.0, ack.ack_seq.0));
+        [hi, lo, salt, seq]
+    }
+
+    #[must_use]
+    pub fn from_record(record: &HealthRecord) -> Option<(Snapshot, Self)> {
+        if record.layout != ORDERED_LAYOUT {
+            return None;
+        }
+        let (snapshot, order) = record.words.as_slice().split_at_checked(SNAPSHOT_WORDS)?;
+        let &[hi, lo, salt, seq] = <&[u32; ORDER_WORDS]>::try_from(order).ok()?;
+        Some((
+            Snapshot(snapshot.try_into().ok()?),
+            Self {
+                power_session: PowerSessionId::new([hi, lo])?,
+                confirmation:  (seq != 0).then_some(DownHeader {
+                    salt:    ServerSalt(salt),
+                    ack_seq: AckSeq(seq),
+                }),
+            },
+        ))
+    }
+}
+
 impl Snapshot {
     /// Снимок своей раскладки из записи датаграммы; `None` — раскладка или
     /// число слов чужие (прошивка другой версии).
@@ -324,6 +386,21 @@ impl<'a> Health<'a> {
     #[must_use]
     pub fn get(&self, word: Word) -> u32 {
         self.load(word)
+    }
+
+    /// Сеть создаёт идентификатор один раз, когда аппаратный RNG уже
+    /// получает энтропию от радио. При тёплом reset возвращается тот же ID.
+    pub fn power_session(&self, generate: impl FnOnce() -> PowerSessionId) -> PowerSessionId {
+        if let Some(id) =
+            PowerSessionId::new([self.load(Word::PowerSessionHi), self.load(Word::PowerSessionLo)])
+        {
+            return id;
+        }
+        let id = generate();
+        let [hi, lo] = id.0;
+        self.store(Word::PowerSessionHi, hi);
+        self.store(Word::PowerSessionLo, lo);
+        id
     }
 
     /// `+1` к счётчику.

@@ -42,8 +42,10 @@ use crate::datagram::{
     open_up,
 };
 use crate::health::{
+    HealthOrder,
     Kind,
     NetStage,
+    PowerSessionId,
     STALL_EXECUTOR,
     STALL_NET,
     STALL_SENSOR,
@@ -115,18 +117,28 @@ impl Incoming<'_> {
 
 /// Последний принятый снимок здоровья платы и что в нём изменилось.
 ///
-/// Внутри текущей загрузки (`BootId`) принимаются снимки с растущим поколением.
-/// Снимки уже сменившихся загрузок пропускаются до конца жизни журнала.
-/// Первый снимок от неизвестной загрузки считается переходом на неё.
-/// Подача питания обнуляет журнал. Продолженный журнал каждой новой загрузкой
-/// строго увеличивает `boot.total` ⇒ у новой загрузки он не вырос (в том числе
-/// 1 → 1 после двух подач питания подряд) — сравнивать не с чем, изменения —
-/// все ненулевые поля.
-#[derive(Debug, Default)]
+/// Внутри загрузки принимаются снимки с растущим поколением. Для перехода
+/// на другую загрузку упорядоченные снимки сравниваются по номеру ACK этого
+/// процесса. Смена идентификатора RTC-журнала обнуляет основу для сравнения.
+/// Старые прошивки используют прежнее правило до первого принятого снимка
+/// новой раскладки.
+#[derive(Debug)]
 pub struct HealthLog {
-    last:          Option<(BootId, Snapshot)>,
+    salt:          ServerSalt,
+    last:          Option<LoggedHealth>,
     retired_boots: BTreeSet<BootId>,
 }
+
+#[derive(Debug, Clone, Copy)]
+struct LoggedHealth {
+    boot:     BootId,
+    snapshot: Snapshot,
+    order:    Option<(AckSeq, PowerSessionId)>,
+}
+
+/// Раскладка или набор слов записи не поддерживаются.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct UnsupportedHealthRecord;
 
 /// Изменение одного поля снимка.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -138,28 +150,72 @@ pub struct HealthChange {
 
 impl HealthLog {
     #[must_use]
-    pub const fn new() -> Self {
+    pub const fn new(salt: ServerSalt) -> Self {
         Self {
-            last:          None,
+            salt,
+            last: None,
             retired_boots: BTreeSet::new(),
         }
     }
 
-    /// Принять снимок загрузки `boot`. `None` — снимок не новее последнего.
+    /// Принять снимок старой раскладки. `None` — снимок пропущен.
     pub fn accept(&mut self, boot: BootId, snapshot: Snapshot) -> Option<Vec<HealthChange>> {
+        self.accept_snapshot(boot, snapshot, None)
+    }
+
+    /// Принять снимок любой поддерживаемой раскладки.
+    ///
+    /// # Errors
+    ///
+    /// Возвращает [`UnsupportedHealthRecord`], если раскладка или её слова
+    /// неизвестны. Снимок без ACK этого процесса распознаётся и пропускается.
+    pub fn accept_record(
+        &mut self,
+        boot: BootId,
+        record: &HealthRecord,
+    ) -> Result<Option<Vec<HealthChange>>, UnsupportedHealthRecord> {
+        if let Some(snapshot) = Snapshot::from_record(record) {
+            return Ok(self.accept(boot, snapshot));
+        }
+        let (snapshot, order) = HealthOrder::from_record(record).ok_or(UnsupportedHealthRecord)?;
+        let Some(ack) = order.confirmation.filter(|ack| ack.salt == self.salt) else {
+            return Ok(None);
+        };
+        Ok(self.accept_snapshot(boot, snapshot, Some((ack.ack_seq, order.power_session))))
+    }
+
+    fn accept_snapshot(
+        &mut self,
+        boot: BootId,
+        snapshot: Snapshot,
+        order: Option<(AckSeq, PowerSessionId)>,
+    ) -> Option<Vec<HealthChange>> {
         let prev = match self.last {
-            Some((last_boot, last)) if last_boot == boot => {
-                if snapshot.generation() <= last.generation() {
+            Some(last) if last.order.is_some() && order.is_none() => return None,
+            Some(last) if last.boot == boot => {
+                if snapshot.generation() <= last.snapshot.generation() {
                     return None;
                 }
-                Some(last)
+                Some(last.snapshot)
             }
-            Some((last_boot, last)) => {
-                if self.retired_boots.contains(&boot) {
-                    return None;
+            Some(last) => {
+                match (last.order, order) {
+                    (Some((last_ack, last_session)), Some((ack, session))) => {
+                        if ack <= last_ack {
+                            return None;
+                        }
+                        (session == last_session).then_some(last.snapshot)
+                    }
+                    (None, None) => {
+                        if self.retired_boots.contains(&boot) {
+                            return None;
+                        }
+                        self.retired_boots.insert(last.boot);
+                        (snapshot.get(Word::BootTotal) > last.snapshot.get(Word::BootTotal))
+                            .then_some(last.snapshot)
+                    }
+                    _ => None,
                 }
-                self.retired_boots.insert(last_boot);
-                (snapshot.get(Word::BootTotal) > last.get(Word::BootTotal)).then_some(last)
             }
             None => None,
         };
@@ -167,7 +223,11 @@ impl HealthLog {
             .changes(prev.as_ref())
             .map(|(word, was, now)| HealthChange { word, was, now })
             .collect();
-        self.last = Some((boot, snapshot));
+        self.last = Some(LoggedHealth {
+            boot,
+            snapshot,
+            order,
+        });
         Some(changes)
     }
 }

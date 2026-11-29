@@ -56,7 +56,6 @@ use meteo_core::datagram::{
     LiveSecs,
     ServerSalt,
 };
-use meteo_core::health::Snapshot;
 use meteo_core::server::{
     HealthLog,
     Server,
@@ -112,7 +111,7 @@ fn print_readings(addr: &SocketAddr, readings: &[Reading]) {
 async fn serve_udp(socket: UdpSocket, live_for: LiveSecs) -> anyhow::Result<()> {
     let salt = ServerSalt(getrandom::u32().map_err(|e| anyhow::anyhow!("no OS randomness: {e}"))?);
     let mut server = Server::new(Aes128Gcm::new(&KEY.into()), salt);
-    let mut health_log = HealthLog::new();
+    let mut health_log = HealthLog::new(salt);
     let started = Instant::now();
     let mut buf = vec![0u8; UDP_BUF];
 
@@ -167,22 +166,20 @@ async fn serve_udp(socket: UdpSocket, live_for: LiveSecs) -> anyhow::Result<()> 
 /// Health snapshot: the firmware's fault counters, boot causes and last stall
 /// site. Prints what changed since the previous snapshot of this board.
 fn print_health(addr: &SocketAddr, log: &mut HealthLog, boot: BootId, record: &HealthRecord) {
-    let Some(snapshot) = Snapshot::from_record(record) else {
-        println!(
-            "[{addr}] health: layout {} with {} words (other firmware version): {:?}",
-            record.layout,
-            record.words.len(),
-            record.words
-        );
-        return;
-    };
-    match log.accept(boot, snapshot) {
-        None => {}
-        Some(changes) if changes.is_empty() => {}
-        Some(changes) => {
+    match log.accept_record(boot, record) {
+        Ok(None) => {}
+        Ok(Some(changes)) => {
             for change in changes {
                 println!("[{addr}] health: {change}");
             }
+        }
+        Err(_) => {
+            println!(
+                "[{addr}] health: layout {} with {} words (other firmware version): {:?}",
+                record.layout,
+                record.words.len(),
+                record.words
+            )
         }
     }
 }

@@ -334,7 +334,7 @@ impl World {
             now: Duration::ZERO,
             boots: HashMap::new(),
             next_ack: AckSeq::FIRST,
-            health: HealthLog::new(),
+            health: HealthLog::new(SALT),
             health_boots: Vec::new(),
             sent: Vec::new(),
         }

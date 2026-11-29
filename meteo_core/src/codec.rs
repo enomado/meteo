@@ -17,6 +17,10 @@
 //! нет, цепочку показаний она не трогает.
 
 use crate::health::{
+    HealthOrder,
+    LAYOUT,
+    ORDER_WORDS,
+    ORDERED_LAYOUT,
     SNAPSHOT_WORDS,
     Snapshot,
 };
@@ -214,7 +218,11 @@ pub const READING_MAX: usize = 1 + VARINT_U64_MAX + 4 * DELTA_I32_MAX + DELTA_U1
 /// Худшая длина varint u32.
 const VARINT_U32_MAX: usize = varint_len(u32::MAX as u64);
 /// Худший снимок своей раскладки: байт вида, `layout`, `n`, слова.
-pub const HEALTH_MAX: usize = 1 + 2 * VARINT_U32_MAX + SNAPSHOT_WORDS * VARINT_U32_MAX;
+pub const HEALTH_MAX: usize = health_max(ORDER_WORDS);
+
+const fn health_max(order_words: usize) -> usize {
+    1 + (2 + SNAPSHOT_WORDS + order_words) * VARINT_U32_MAX
+}
 
 /// Сколько места нужно кодировщику, чтобы влезло хотя бы одно показание.
 pub const MIN_PLAIN: usize = VARINT_U64_MAX + READING_MAX;
@@ -302,14 +310,23 @@ impl<'a> Encoder<'a> {
     /// Добавить снимок журнала здоровья. `false` — места нет. Отправитель
     /// кладёт его первым: тогда за ним всегда влезает хотя бы одно показание.
     pub fn push_health(&mut self, snapshot: &Snapshot) -> bool {
-        if self.buf.len() - self.len < HEALTH_MAX {
+        self.push_health_words(LAYOUT, snapshot, &[])
+    }
+
+    /// Добавить снимок со сведениями о порядке загрузки. `false` — места нет.
+    pub fn push_ordered_health(&mut self, snapshot: &Snapshot, order: HealthOrder) -> bool {
+        self.push_health_words(ORDERED_LAYOUT, snapshot, &order.to_words())
+    }
+
+    fn push_health_words(&mut self, layout: u32, snapshot: &Snapshot, order: &[u32]) -> bool {
+        if self.buf.len() - self.len < health_max(order.len()) {
             return false;
         }
         self.buf[self.len] = EXTENDED | KIND_HEALTH;
         self.len += 1;
-        self.put_varint(u64::from(crate::health::LAYOUT));
-        self.put_varint(SNAPSHOT_WORDS as u64);
-        for word in snapshot.0 {
+        self.put_varint(u64::from(layout));
+        self.put_varint((SNAPSHOT_WORDS + order.len()) as u64);
+        for word in snapshot.0.into_iter().chain(order.iter().copied()) {
             self.put_varint(u64::from(word));
         }
         true

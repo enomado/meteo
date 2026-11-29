@@ -277,7 +277,7 @@ impl<'c> World<'c> {
             ip_bytes: 0,
             was_live: LiveState::Off,
             health: None,
-            health_log: HealthLog::new(),
+            health_log: HealthLog::new(ServerSalt(1)),
             server_health: None,
         }
     }
@@ -486,7 +486,7 @@ impl<'c> World<'c> {
                 self.salt += 1;
                 self.server = Server::new(cipher(), ServerSalt(self.salt));
                 self.lease = LiveLease::new();
-                self.health_log = HealthLog::new();
+                self.health_log = HealthLog::new(ServerSalt(self.salt));
                 bump(&self.cov.server_restarts);
             }
             _ => {

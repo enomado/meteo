@@ -42,6 +42,7 @@ use meteo_core::datagram::BootId;
 use meteo_core::health::{
     Health,
     NetStage,
+    PowerSessionId,
     Word,
 };
 use meteo_core::sender::{
@@ -320,11 +321,20 @@ pub async fn network_send_loop(stack: Stack<'static>) {
     // Радио включено с момента подключения ⇒ RNG истинно случайный (ESP32-C3
     // TRM, Random Number Generator). Две загрузки совпадут по BootId (и тогда
     // повторят nonce) с вероятностью 2⁻³² на пару — принятый риск протокола v2.
-    let boot = BootId(Rng::new().random());
+    let rng = Rng::new();
+    let boot = BootId(rng.random());
+    let power_session = health.power_session(|| {
+        loop {
+            if let Some(id) = PowerSessionId::new([rng.random(), rng.random()]) {
+                break id;
+            }
+        }
+    });
     defmt::info!("net: boot id {:08x}", boot.0);
     // Ключ постоянный ⇒ key schedule AES разворачиваем один раз на таску.
     // `new` от массива фиксированной длины упасть не может.
     let mut sender = Sender::new(Aes128Gcm::new(&SECRET_KEY.into()), boot, uptime(), BACKLOG.take());
+    sender.set_health_session(power_session);
     let mut mode = sender.mode();
     // Счётчик `net.ack_failures` растёт на переходе «отвечал → перестал»: сколько
     // раз сервер пропадал, а не сколько повторов было за один обрыв.

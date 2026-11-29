@@ -7,11 +7,14 @@ use aes_gcm::{
 use meteo_core::codec::{
     Encoder,
     EpochMillis,
+    HealthRecord,
     Ppm,
     Reading,
 };
 use meteo_core::datagram::{
+    AckSeq,
     BootId,
+    DownHeader,
     Header,
     LiveSecs,
     MAX_DATAGRAM,
@@ -23,6 +26,9 @@ use meteo_core::datagram::{
     seal,
 };
 use meteo_core::health::{
+    HealthOrder,
+    ORDERED_LAYOUT,
+    PowerSessionId,
     SNAPSHOT_WORDS,
     Snapshot,
     Word,
@@ -170,7 +176,7 @@ fn health_snapshot(generation: u32, boots: u32, scd_timeouts: u32) -> Snapshot {
 
 #[test]
 fn health_log_orders_snapshots_per_boot() {
-    let mut log = HealthLog::new();
+    let mut log = HealthLog::new(ServerSalt(1));
     let first = log.accept(BootId(1), health_snapshot(3, 1, 0)).unwrap();
     assert_eq!(
         first,
@@ -209,7 +215,7 @@ fn health_log_orders_snapshots_per_boot() {
 
 #[test]
 fn health_log_ignores_snapshots_from_superseded_boots() {
-    let mut log = HealthLog::new();
+    let mut log = HealthLog::new(ServerSalt(1));
     let a = BootId(7);
     let b = BootId(4);
     log.accept(a, health_snapshot(20, 1, 10)).unwrap();
@@ -225,6 +231,59 @@ fn health_log_ignores_snapshots_from_superseded_boots() {
     assert_eq!(power_on.len(), 1);
     assert_eq!(power_on[0].to_string(), "boot.total +1 (=1)");
     assert!(log.accept(a, health_snapshot(22, 1, 12)).is_none());
+}
+
+#[test]
+fn health_log_ignores_a_first_snapshot_with_an_older_confirmation() {
+    let salt = ServerSalt(1);
+    let mut log = HealthLog::new(salt);
+    let session = PowerSessionId::new([1, 2]).unwrap();
+    let record = |snapshot: Snapshot, ack_seq: u32, power_session| {
+        HealthRecord {
+            layout: ORDERED_LAYOUT,
+            words:  snapshot
+                .0
+                .into_iter()
+                .chain(
+                    HealthOrder {
+                        power_session,
+                        confirmation: Some(DownHeader {
+                            salt,
+                            ack_seq: AckSeq(ack_seq),
+                        }),
+                    }
+                    .to_words(),
+                )
+                .collect(),
+        }
+    };
+    let a = BootId(7);
+    let b = BootId(4);
+    let c = BootId(9);
+
+    log.accept_record(b, &record(health_snapshot(23, 2, 12), 2, session))
+        .unwrap()
+        .unwrap();
+    assert!(
+        log.accept_record(a, &record(health_snapshot(21, 1, 11), 1, session))
+            .unwrap()
+            .is_none()
+    );
+    let next = log
+        .accept_record(b, &record(health_snapshot(24, 2, 13), 2, session))
+        .unwrap()
+        .unwrap();
+    assert_eq!(next.len(), 1);
+    assert_eq!(next[0].to_string(), "scd41.timeout +1 (=13)");
+
+    // После пропущенных загрузок новой сессии boot.total может даже вырасти.
+    let new_session = PowerSessionId::new([3, 4]).unwrap();
+    let after_power_on = log
+        .accept_record(c, &record(health_snapshot(7, 3, 1), 3, new_session))
+        .unwrap()
+        .unwrap();
+    let lines: Vec<_> = after_power_on.iter().map(ToString::to_string).collect();
+    assert_eq!(lines, ["boot.total +3 (=3)", "scd41.timeout +1 (=1)"]);
 }
 
 #[test]

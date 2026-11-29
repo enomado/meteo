@@ -48,7 +48,11 @@ use crate::datagram::{
     plain_area,
     seal,
 };
-use crate::health::Snapshot;
+use crate::health::{
+    HealthOrder,
+    PowerSessionId,
+    Snapshot,
+};
 use crate::recv_window::SeqStatus;
 use crate::supervisor::Uptime;
 
@@ -163,6 +167,7 @@ pub struct Sender<'b> {
     reachable:     bool,
     /// `None` — снимка ещё не было.
     health:        Option<HealthSlot>,
+    health_order:  Option<HealthOrder>,
     buf:           DatagramBuf,
 }
 
@@ -185,8 +190,17 @@ impl<'b> Sender<'b> {
             since_ack_req: 0,
             reachable: true,
             health: None,
+            health_order: None,
             buf: [0u8; MAX_DATAGRAM],
         }
+    }
+
+    /// Включить упорядоченные снимки перед началом отправки.
+    pub fn set_health_session(&mut self, power_session: PowerSessionId) {
+        self.health_order = Some(HealthOrder {
+            power_session,
+            confirmation: None,
+        });
     }
 
     /// Текущий снимок журнала здоровья. Тот же, что последний, — ничего не
@@ -302,6 +316,19 @@ impl<'b> Sender<'b> {
                     until: after(now, live_for),
                 }
             };
+            if let Some(order) = &mut self.health_order
+                && order
+                    .confirmation
+                    .is_none_or(|prev| prev.salt != opened.header.salt)
+            {
+                // Только ответ на текущий запрос может сменить соль. Первый
+                // номер для этой соли отмечает, что загрузка ещё была жива.
+                order.confirmation = Some(opened.header);
+                if let Some(h) = &mut self.health {
+                    h.state = HealthState::Sent(SlotState::Pending);
+                    self.next_batch = now;
+                }
+            }
         }
         Ok(())
     }
@@ -434,10 +461,11 @@ impl<'b> Sender<'b> {
         {
             // Первым в пустой датаграмме он влезает всегда
             // (`codec::MIN_PLAIN_WITH_HEALTH`).
-            assert!(
-                encoder.push_health(&h.snapshot),
-                "health snapshot fits an empty datagram"
-            );
+            let fits = match self.health_order {
+                Some(order) => encoder.push_ordered_health(&h.snapshot, order),
+                None => encoder.push_health(&h.snapshot),
+            };
+            assert!(fits, "health snapshot fits an empty datagram");
             h.state = HealthState::Sent(SlotState::InFlight(seq));
         }
         let mut full = false;

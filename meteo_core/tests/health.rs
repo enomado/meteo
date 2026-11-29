@@ -5,6 +5,7 @@ use meteo_core::health::{
     Health,
     LAYOUT,
     NetStage,
+    PowerSessionId,
     SNAPSHOT_WORDS,
     STALL_EXECUTOR,
     STALL_SENSOR,
@@ -53,6 +54,20 @@ fn cold_garbage_is_wiped_and_warm_journal_continues() {
     let (health, attach) = Health::attach(&mem, true);
     assert_eq!(attach, Attach::Fresh, "power-on wipes even a valid journal");
     assert_eq!(health.get(Word::Scd41Timeout), 0);
+}
+
+#[test]
+fn power_session_survives_only_while_the_rtc_journal_does() {
+    let mem = words();
+    let (health, _) = Health::attach(&mem, true);
+    let first = PowerSessionId::new([1, 2]).unwrap();
+    let second = PowerSessionId::new([3, 4]).unwrap();
+    assert_eq!(health.power_session(|| first), first);
+    let (health, _) = Health::attach(&mem, false);
+    let _ = health.record_boot(ResetKind::Software, 3);
+    assert_eq!(health.power_session(|| panic!("retained ID")), first);
+    let (health, _) = Health::attach(&mem, true);
+    assert_eq!(health.power_session(|| second), second);
 }
 
 #[test]
