@@ -16,8 +16,9 @@
 //! 5. подтверждение есть ⇔ от загрузки что-то записано; его окно совпадает с
 //!    моделью, номера подтверждений растут на единицу;
 //! 6. принятые показания переживают перекодирование настоящим кодировщиком;
-//! 7. журнал здоровья пропускает снимок ⇔ та же загрузка и поколение не
-//!    выросло; каждое изменение называет нынешнее значение поля.
+//! 7. журнал здоровья пропускает снимок от уже сменившейся загрузки или
+//!    снимок текущей загрузки с поколением не выше последнего;
+//!    каждое изменение называет нынешнее значение поля.
 
 #![no_main]
 
@@ -254,15 +255,15 @@ impl BootModel {
 }
 
 struct World {
-    server:      Server,
-    cipher:      Aes128Gcm,
-    now:         Duration,
-    boots:       HashMap<BootId, BootModel>,
-    next_ack:    AckSeq,
-    health:      HealthLog,
-    /// Последний принятый журналом снимок: загрузка и поколение.
-    last_health: Option<(BootId, u32)>,
-    sent:        Vec<(UpHeader, Vec<u8>)>,
+    server:       Server,
+    cipher:       Aes128Gcm,
+    now:          Duration,
+    boots:        HashMap<BootId, BootModel>,
+    next_ack:     AckSeq,
+    health:       HealthLog,
+    /// Загрузки в порядке первого принятого снимка и их последние поколения.
+    health_boots: Vec<(BootId, u32)>,
+    sent:         Vec<(UpHeader, Vec<u8>)>,
 }
 
 fn boot_id(b: u8) -> BootId {
@@ -334,7 +335,7 @@ impl World {
             boots: HashMap::new(),
             next_ack: AckSeq::FIRST,
             health: HealthLog::new(),
-            last_health: None,
+            health_boots: Vec::new(),
             sent: Vec::new(),
         }
     }
@@ -446,19 +447,27 @@ impl World {
     }
 
     fn health_snapshot(&mut self, boot: BootId, snapshot: Snapshot) {
-        let stale = self
-            .last_health
-            .is_some_and(|(b, generation)| b == boot && snapshot.generation() <= generation);
+        let generation = snapshot.generation();
+        let accepted = match self.health_boots.iter().position(|&(b, _)| b == boot) {
+            None => {
+                self.health_boots.push((boot, generation));
+                true
+            }
+            Some(i) if i + 1 == self.health_boots.len() && generation > self.health_boots[i].1 => {
+                self.health_boots[i].1 = generation;
+                true
+            }
+            Some(_) => false,
+        };
         let changes = self.health.accept(boot, snapshot);
         // Инвариант 7.
-        assert_eq!(changes.is_none(), stale, "health log ordering");
+        assert_eq!(changes.is_some(), accepted, "health log ordering");
         let Some(changes) = changes else {
             bump(Stat::HealthStale, 1);
             return;
         };
         bump(Stat::HealthAccepted, 1);
         bump(Stat::HealthChange, changes.len() as u64);
-        self.last_health = Some((boot, snapshot.generation()));
         for change in changes {
             assert_eq!(change.now, snapshot.get(change.word));
             assert_ne!(change.was, change.now);

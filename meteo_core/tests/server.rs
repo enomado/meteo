@@ -208,6 +208,26 @@ fn health_log_orders_snapshots_per_boot() {
 }
 
 #[test]
+fn health_log_ignores_snapshots_from_superseded_boots() {
+    let mut log = HealthLog::new();
+    let a = BootId(7);
+    let b = BootId(4);
+    log.accept(a, health_snapshot(20, 1, 10)).unwrap();
+    log.accept(b, health_snapshot(23, 2, 12)).unwrap();
+
+    // Снимок свежее последнего от A, но сделан до загрузки B.
+    assert!(log.accept(a, health_snapshot(21, 1, 11)).is_none());
+    let changes = log.accept(b, health_snapshot(24, 2, 13)).unwrap();
+    assert_eq!(changes.len(), 1);
+    assert_eq!(changes[0].to_string(), "scd41.timeout +1 (=13)");
+
+    let power_on = log.accept(BootId(9), health_snapshot(1, 1, 0)).unwrap();
+    assert_eq!(power_on.len(), 1);
+    assert_eq!(power_on[0].to_string(), "boot.total +1 (=1)");
+    assert!(log.accept(a, health_snapshot(22, 1, 12)).is_none());
+}
+
+#[test]
 fn health_values_are_decoded_for_the_log() {
     let change = |word, now| HealthChange { word, was: 0, now }.to_string();
     assert_eq!(

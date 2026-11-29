@@ -12,7 +12,10 @@
 //! Время — `Duration` от старта процесса приёмника (монотонное).
 
 use core::time::Duration;
-use std::collections::HashMap;
+use std::collections::{
+    BTreeSet,
+    HashMap,
+};
 use std::string::String;
 use std::vec::Vec;
 
@@ -112,16 +115,17 @@ impl Incoming<'_> {
 
 /// Последний принятый снимок здоровья платы и что в нём изменилось.
 ///
-/// Порядок: внутри одной загрузки (`BootId`) поколение растёт ⇒ снимок не
-/// новее последнего — опоздавший дубль или перестановка, пропускаем. Новая
-/// загрузка принимается всегда (журнал переживает reset и продолжается).
+/// Внутри текущей загрузки (`BootId`) принимаются снимки с растущим поколением.
+/// Снимки уже сменившихся загрузок пропускаются до конца жизни журнала.
+/// Первый снимок от неизвестной загрузки считается переходом на неё.
 /// Подача питания обнуляет журнал. Продолженный журнал каждой новой загрузкой
 /// строго увеличивает `boot.total` ⇒ у новой загрузки он не вырос (в том числе
 /// 1 → 1 после двух подач питания подряд) — сравнивать не с чем, изменения —
 /// все ненулевые поля.
 #[derive(Debug, Default)]
 pub struct HealthLog {
-    last: Option<(BootId, Snapshot)>,
+    last:          Option<(BootId, Snapshot)>,
+    retired_boots: BTreeSet<BootId>,
 }
 
 /// Изменение одного поля снимка.
@@ -135,21 +139,28 @@ pub struct HealthChange {
 impl HealthLog {
     #[must_use]
     pub const fn new() -> Self {
-        Self { last: None }
+        Self {
+            last:          None,
+            retired_boots: BTreeSet::new(),
+        }
     }
 
     /// Принять снимок загрузки `boot`. `None` — снимок не новее последнего.
     pub fn accept(&mut self, boot: BootId, snapshot: Snapshot) -> Option<Vec<HealthChange>> {
-        let prev = match &self.last {
-            Some((last_boot, last)) if *last_boot == boot && snapshot.generation() <= last.generation() => {
-                return None;
+        let prev = match self.last {
+            Some((last_boot, last)) if last_boot == boot => {
+                if snapshot.generation() <= last.generation() {
+                    return None;
+                }
+                Some(last)
             }
-            Some((last_boot, last))
-                if *last_boot != boot && snapshot.get(Word::BootTotal) <= last.get(Word::BootTotal) =>
-            {
-                None
+            Some((last_boot, last)) => {
+                if self.retired_boots.contains(&boot) {
+                    return None;
+                }
+                self.retired_boots.insert(last_boot);
+                (snapshot.get(Word::BootTotal) > last.get(Word::BootTotal)).then_some(last)
             }
-            Some((_, last)) => Some(*last),
             None => None,
         };
         let changes = snapshot
